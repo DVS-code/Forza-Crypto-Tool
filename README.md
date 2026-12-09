@@ -30,9 +30,9 @@ full list of changes.
 
 ## Features
 
-### FH5 and older
+### FH6 and older
 
-Decrypt and re-encrypt files from **FM6 Apex, FH3, FM7, FH4 and FH5**: saves, GameDB, loose files
+Decrypt and re-encrypt files from **FM6 Apex, FH3, FM7, FH4 FH5 and FH6**: saves, GameDB, loose files
 such as `PhysicsSettings.ini`, and Method 22 asset ZIPs. This runs on your machine and works offline.
 
 FH5 is supported up to build 1.688.109.0. Based on Doliman100's ForzaTech-crypto-tool.
