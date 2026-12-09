@@ -373,9 +373,6 @@ By using ForzaCryptoTool's save swap, you agree to the following.
 
 ## Disclaimer
 
-This project is still under active development. Bugs and edge cases may exist. Please report issues
-through GitHub Issues.
-
 This is for **offline, single-player** save editing on builds you own. Save swapping and other uses can
 result in a **ban** — that's your decision, and I'm not responsible for it.
 
