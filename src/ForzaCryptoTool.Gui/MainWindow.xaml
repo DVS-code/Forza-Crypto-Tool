@@ -36,17 +36,6 @@
                                    Text="Forza Horizon 6" Margin="0,1,0,0" />
                     </StackPanel>
                 </StackPanel>
-
-                <Border Grid.Column="2" x:Name="BackendPill" VerticalAlignment="Center"
-                        Background="{StaticResource Overlay}" CornerRadius="{StaticResource RadiusMedium}"
-                        Padding="12,7">
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="BackendDot" Width="8" Height="8" Fill="{StaticResource TextDisabled}"
-                                 VerticalAlignment="Center" />
-                        <TextBlock x:Name="BackendText" Text="Connecting…" Style="{StaticResource SmallText}"
-                                   Margin="8,0,0,0" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
             </Grid>
         </Border>
 

@@ -20,7 +20,7 @@ public partial class SaveSwapView : UserControl
     {
         InitializeComponent();
         _shell = shell;
-        _swap = new SaveSwapService(App.Backend);
+        _swap = new SaveSwapService();
         _swap.Progress += m => Dispatcher.Invoke(() => _shell.SetStatus(m));
 
         Loaded += (_, _) => Rescan();

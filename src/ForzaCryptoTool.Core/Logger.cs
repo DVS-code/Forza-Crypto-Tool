@@ -105,7 +105,6 @@ internal static class Logger
     private static void TryDelete(FileInfo f) { try { f.Delete(); } catch {  } }
 
     private static readonly Regex BearerRx = new(@"(?i)\bbearer\s+[A-Za-z0-9._\-]+", RegexOptions.Compiled);
-    private static readonly Regex HostRx = new(@"https?://[^\s/]+", RegexOptions.Compiled);
     private static readonly Regex KeyRx = new(@"(?i)\b([A-Za-z0-9+/]{40,}={0,2})\b", RegexOptions.Compiled);
     private static readonly Regex UserPathRx = new(@"(?i)([A-Za-z]:\\Users\\)[^\\]+", RegexOptions.Compiled);
 
@@ -114,7 +113,6 @@ internal static class Logger
         if (string.IsNullOrEmpty(message))
             return message;
         var s = BearerRx.Replace(message, "Bearer <redacted>");
-        s = HostRx.Replace(s, m => BuildConfig.RevealEndpoint ? m.Value : "<endpoint>");
         s = KeyRx.Replace(s, "<redacted>");
         s = UserPathRx.Replace(s, "$1<user>");
         return s;

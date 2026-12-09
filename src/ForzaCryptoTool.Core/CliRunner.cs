@@ -59,15 +59,7 @@ internal static class CliRunner
         var output = ResolveOutput(o, input, CryptoService.DefaultOutputName(detection.Kind, detection.FileName));
         if (!ConfirmOverwrite(output, o)) return ExitCodes.Failure;
 
-        using var backend = new BackendClient();
-
-        if (!CryptoService.RunsLocally(detection) && await backend.SelectBackendAsync() is null)
-        {
-            ConsoleHost.Error("backend offline — please try again later.");
-            return ExitCodes.BackendOffline;
-        }
-
-        var service = new CryptoService(backend);
+        var service = new CryptoService();
         service.Progress += ConsoleHost.Write;
 
         var result = await service.DecryptAsync(input, output);
@@ -102,8 +94,7 @@ internal static class CliRunner
                 CryptoService.LegacyEncryptOutputName(Path.GetFileName(input), plan.OriginalPath));
             if (!ConfirmOverwrite(legacyOutput, o)) return ExitCodes.Failure;
 
-            using var offline = new BackendClient();
-            var local = new CryptoService(offline);
+            var local = new CryptoService();
             local.Progress += ConsoleHost.Write;
 
             var legacyResult = await local.EncryptAsync(input, legacyOutput, original, legacy: legacyTarget);
@@ -121,23 +112,10 @@ internal static class CliRunner
             return ExitCodes.Unsupported;
         }
 
-        if (CryptoService.NeedsOriginalToEncrypt(detection.Kind) && original is null)
-        {
-            ConsoleHost.Error($"{detection.KindLabel} needs the original encrypted file: --original <path>");
-            return ExitCodes.BadUsage;
-        }
-
         var output = ResolveOutput(o, input, CryptoService.DefaultOutputName(detection.Kind, detection.FileName));
         if (!ConfirmOverwrite(output, o)) return ExitCodes.Failure;
 
-        using var backend = new BackendClient();
-        if (await backend.SelectBackendAsync() is null)
-        {
-            ConsoleHost.Error("backend offline — please try again later.");
-            return ExitCodes.BackendOffline;
-        }
-
-        var service = new CryptoService(backend);
+        var service = new CryptoService();
         service.Progress += ConsoleHost.Write;
 
         var result = await service.EncryptAsync(input, output, original);
@@ -210,13 +188,12 @@ internal static class CliRunner
                 ConsoleHost.Write($"  key       : {legacy.Context.KeyType} (0x{legacy.Context.BlockSize:X} blocks)");
                 if (d.Kind == DetectedKind.LegacyEncrypted)
                     ConsoleHost.Write($"  iv        : {legacy.IvHex}");
-                ConsoleHost.Write("  runs      : on this machine (no backend)");
             }
             ConsoleHost.Write($"  supports  : {(actions.Count > 0 ? string.Join(", ", actions) : "nothing (unrecognised)")}");
             if (!d.Encrypted)
                 ConsoleHost.Write("  note      : for FH5 or older, encrypt with --game <name> (or --original <encrypted file>)");
-            if (CryptoService.NeedsOriginalToEncrypt(d.Kind))
-                ConsoleHost.Write("  note      : re-encrypting this needs --original <encrypted file>");
+            if (CryptoService.CanEncrypt(d.Kind))
+                ConsoleHost.Write("  note      : --original <encrypted file> reuses its IVs, so an unedited file comes back identical");
         }
         return missing > 0 ? ExitCodes.FileNotFound : ExitCodes.Success;
     }
@@ -289,14 +266,7 @@ internal static class CliRunner
             }
         }
 
-        using var backend = new BackendClient();
-        if (!donorIsFh5 && await backend.SelectBackendAsync() is null)
-        {
-            ConsoleHost.Error("backend offline — please try again later.");
-            return ExitCodes.BackendOffline;
-        }
-
-        var service = new SaveSwapService(backend);
+        var service = new SaveSwapService();
         service.Progress += ConsoleHost.Write;
 
         var result = await service.SwapAsync(donor, target, xuid);
@@ -313,8 +283,7 @@ internal static class CliRunner
         if (o.Positional.Count == 0) { ConsoleHost.Error("restore needs the save path. Usage: restore <C_ProfileData path>"); return ExitCodes.BadUsage; }
         var target = Path.GetFullPath(o.Positional[0]);
 
-        using var backend = new BackendClient();
-        var service = new SaveSwapService(backend);
+        var service = new SaveSwapService();
         var result = service.RestoreOriginal(target);
         foreach (var step in result.Steps)
             ConsoleHost.Write($"  [{(step.Ok ? "ok" : "!!")}] {step.Name}: {step.Detail}");
@@ -481,7 +450,7 @@ internal static class CliRunner
         help.AppendLine();
         help.AppendLine("OPTIONS");
         help.AppendLine("  -o, --output <path>  Output file, or a directory to use the default name");
-        help.AppendLine("      --original <f>   The original ENCRYPTED file (required to re-encrypt configs / Method 22)");
+        help.AppendLine("      --original <f>   The original ENCRYPTED file: reuses its IVs so unedited data comes back identical");
         help.AppendLine("  -g, --game <name>    Encrypt for FH5 or older instead of FH6 (see below)");
         help.AppendLine("  -k, --key <type>     With --game: Profile, GameDB, File, ConfigFile, SFS, Photo, Dynamic, Reward");
         help.AppendLine("      --target <path>  Save-swap destination (a C_ProfileData path)");
@@ -499,16 +468,15 @@ internal static class CliRunner
         help.AppendLine($"  {exe} saveswap donor_C_ProfileData --xuid 2535437902562438");
         help.AppendLine();
         help.AppendLine("FH5 AND OLDER");
-        help.AppendLine("  Files from FM6 Apex, FH3, FM7, FH4 and FH5 are recognised automatically and handled");
-        help.AppendLine("  on this machine — no backend, works offline. To encrypt, name the game or pass the");
-        help.AppendLine("  original (which also reuses its IVs, so an unedited file comes back identical).");
+        help.AppendLine("  Files from FM6 Apex, FH3, FM7, FH4 and FH5 are recognised automatically. To encrypt,");
+        help.AppendLine("  name the game or pass the original (which also reuses its IVs).");
         help.AppendLine($"  Games: {LegacyGameList()}");
         help.AppendLine($"  {exe} decrypt GameTunableSettings.zip");
         help.AppendLine($"  {exe} encrypt PhysicsSettings_decrypted.ini --game FH4");
         help.AppendLine($"  {exe} encrypt gamedbRC_decrypted.slt --original gamedbRC.slt -o out/");
         help.AppendLine();
         help.AppendLine("EXIT CODES");
-        help.AppendLine("  0 ok   1 failed   2 bad usage   3 file not found   4 backend offline   5 unsupported type");
+        help.AppendLine("  0 ok   1 failed   2 bad usage   3 file not found   5 unsupported type");
         ConsoleHost.Write(help.ToString());
     }
 }

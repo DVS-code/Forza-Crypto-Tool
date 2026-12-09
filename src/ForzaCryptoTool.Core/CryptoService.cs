@@ -1,13 +1,7 @@
-using System.Text.Json;
-
 namespace ForzaCryptoTool;
 
 internal sealed class CryptoService
 {
-    private readonly BackendClient _backend;
-
-    public CryptoService(BackendClient backend) => _backend = backend;
-
     public event Action<string>? Progress;
 
     private void Report(string message)
@@ -30,18 +24,10 @@ internal sealed class CryptoService
         _ => false,
     };
 
-    public static bool RunsLocally(DetectionResult detection) => detection.Legacy is not null;
-
     public static bool CanEncrypt(DetectedKind kind) => kind switch
     {
         DetectedKind.GameDbDecrypted or DetectedKind.ProfileDecrypted
             or DetectedKind.ConfigFileDecrypted or DetectedKind.Method22ZipDecrypted => true,
-        _ => false,
-    };
-
-    public static bool NeedsOriginalToEncrypt(DetectedKind kind) => kind switch
-    {
-        DetectedKind.ConfigFileDecrypted or DetectedKind.Method22ZipDecrypted => true,
         _ => false,
     };
 
@@ -86,70 +72,67 @@ internal sealed class CryptoService
         if (detection.Legacy is not null)
             return await Task.Run(() => DecryptLegacy(detection, inputPath, outputPath), ct);
 
-        return detection.Kind switch
+        return await Task.Run(() => detection.Kind switch
         {
-            DetectedKind.GameDbEncrypted => await DecryptGameDbAsync(inputPath, outputPath, ct),
-            DetectedKind.ProfileData => await DecryptProfileAsync(inputPath, outputPath),
-            DetectedKind.Method22Zip => await DecryptMethod22Async(inputPath, outputPath, ct),
-            DetectedKind.ConfigFileEncrypted => await DecryptConfigAsync(inputPath, outputPath),
+            DetectedKind.GameDbEncrypted => DecryptGameDb(inputPath, outputPath),
+            DetectedKind.ProfileData => DecryptProfile(inputPath, outputPath),
+            DetectedKind.Method22Zip => DecryptMethod22(inputPath, outputPath),
+            DetectedKind.ConfigFileEncrypted => DecryptConfig(inputPath, outputPath),
             _ => CryptoResult.Fail("Unsupported file type."),
-        };
+        }, ct);
     }
 
-    private async Task<CryptoResult> DecryptGameDbAsync(string inputPath, string outputPath, CancellationToken ct)
+    private CryptoResult DecryptGameDb(string inputPath, string outputPath)
     {
-        Report("Uploading GameDB to the backend...");
-        using var job = await _backend.UploadAsync(inputPath, Path.GetFileName(inputPath));
-        var jobId = BackendClient.FindString(job.RootElement, "job_id", "id");
-        if (jobId is null) return CryptoResult.Fail("Backend did not return a job id.");
-
-        var status = await PollAsync(jobId, "decrypted", ct);
-        if (!status.Ok) return CryptoResult.Fail(status.Message);
-
-        Report("Downloading decrypted SQLite...");
-        await _backend.DownloadAsync(jobId, "decrypted", outputPath, ct);
-        return CryptoResult.Ok(outputPath, $"GameDB decrypted to {Path.GetFileName(outputPath)}.");
+        Report("Decrypting GameDB...");
+        var result = Fh6GameDb.Decrypt(File.ReadAllBytes(inputPath));
+        FileSafety.ReplaceWithBackup(outputPath, result.Plaintext);
+        return CryptoResult.Ok(outputPath,
+            $"GameDB decrypted to {Path.GetFileName(outputPath)} ({result.Plaintext.Length:N0} bytes{MacNote(result.Info)}).");
     }
 
-    private async Task<CryptoResult> DecryptProfileAsync(string inputPath, string outputPath)
+    private CryptoResult DecryptProfile(string inputPath, string outputPath)
     {
-        Report("Decrypting profile (IVs derived server-side)...");
-
-        var plaintext = await _backend.DecryptProfileWithIvsAsync(inputPath, Path.GetFileName(inputPath), "");
-        if (plaintext.Length == 0)
-            return CryptoResult.Fail("Backend returned an empty profile plaintext.");
-
+        Report("Decrypting profile...");
+        var plaintext = Fh6Profile.Decrypt(File.ReadAllBytes(inputPath), out var info);
         if (!Fh6ProfilePlaintext.IsFh6Plaintext(plaintext))
-            return CryptoResult.Fail("Backend returned data that is not a valid FH6 profile plaintext.");
+            return CryptoResult.Fail("The profile decrypted, but the result is not an FH6 profile plaintext.");
 
         _ = Fh6ProfileEditorDocument.Parse(plaintext);
 
         FileSafety.ReplaceWithBackup(outputPath, plaintext);
-        return CryptoResult.Ok(outputPath, $"Profile decrypted and validated ({plaintext.Length:N0} bytes).");
+        return CryptoResult.Ok(outputPath,
+            $"Profile decrypted and validated ({plaintext.Length:N0} bytes{MacNote(info)}).");
     }
 
-    private async Task<CryptoResult> DecryptMethod22Async(string inputPath, string outputPath, CancellationToken ct)
+    private CryptoResult DecryptMethod22(string inputPath, string outputPath)
     {
-        Report("Uploading Method 22 archive...");
-        using var job = await _backend.DecryptMethod22Async(inputPath, Path.GetFileName(inputPath));
-        var jobId = BackendClient.FindString(job.RootElement, "job_id", "id");
-        if (jobId is null) return CryptoResult.Fail("Backend did not return a job id.");
+        Report("Decrypting Method 22 archive...");
+        Fh6M22Archive.Outcome outcome;
+        using (var source = File.OpenRead(inputPath))
+            outcome = Fh6M22Archive.Decrypt(source);
 
-        var status = await PollAsync(jobId, "decrypted", ct);
-        if (!status.Ok) return CryptoResult.Fail(status.Message);
-
-        Report("Downloading decrypted archive...");
-        await _backend.DownloadAsync(jobId, "method22-decrypted", outputPath, ct);
-        return CryptoResult.Ok(outputPath, $"Method 22 archive decrypted to {Path.GetFileName(outputPath)}.");
+        FileSafety.ReplaceWithBackup(outputPath, outcome.Archive);
+        string failed = outcome.Failed == 0
+            ? ""
+            : $" {outcome.Failed:N0} entr{(outcome.Failed == 1 ? "y" : "ies")} did not decrypt and stayed encrypted "
+              + $"(first: {outcome.FailedNames[0]}).";
+        return CryptoResult.Ok(outputPath,
+            $"Method 22 archive decrypted to {Path.GetFileName(outputPath)}: {outcome.Converted:N0} entries.{failed}");
     }
 
-    private async Task<CryptoResult> DecryptConfigAsync(string inputPath, string outputPath)
+    private CryptoResult DecryptConfig(string inputPath, string outputPath)
     {
         Report("Decrypting config file...");
-        var plain = await _backend.DecryptConfigFileAsync(inputPath, Path.GetFileName(inputPath));
-        FileSafety.ReplaceWithBackup(outputPath, plain);
-        return CryptoResult.Ok(outputPath, $"Config decrypted to {Path.GetFileName(outputPath)} ({plain.Length:N0} bytes).");
+        var result = Fh6Container.Decrypt(File.ReadAllBytes(inputPath), Fh6KeyGroup.General);
+        FileSafety.ReplaceWithBackup(outputPath, result.Plaintext);
+        return CryptoResult.Ok(outputPath,
+            $"Config decrypted to {Path.GetFileName(outputPath)} ({result.Plaintext.Length:N0} bytes{MacNote(result.Info)}).");
     }
+
+    private static string MacNote(Fh6ContainerInfo info) => info.AllPageMacsOk
+        ? ", all MACs verified"
+        : $"; {info.Pages - info.PageMacsOk:N0} of {info.Pages:N0} page MACs did not verify — the file may be damaged";
 
     internal sealed record LegacyTarget(LegacyGame Game, LegacyKeyType? KeyType = null);
 
@@ -286,105 +269,106 @@ internal sealed class CryptoService
         if (!CanEncrypt(detection.Kind))
             return CryptoResult.Fail($"{detection.KindLabel} cannot be re-encrypted.");
 
-        if (NeedsOriginalToEncrypt(detection.Kind))
-        {
-            if (string.IsNullOrWhiteSpace(originalPath) || !File.Exists(originalPath))
-                return CryptoResult.Fail(
-                    $"{detection.KindLabel} needs the ORIGINAL encrypted file to re-encrypt (pass --original).");
-        }
+        if (originalPath is not null && !File.Exists(originalPath))
+            return CryptoResult.Fail($"Original file not found: {originalPath}");
 
         Report($"Detected {detection.KindLabel} ({detection.SizeLabel}).");
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
 
-        return detection.Kind switch
+        return await Task.Run(() => detection.Kind switch
         {
-            DetectedKind.GameDbDecrypted => await EncryptGameDbAsync(inputPath, outputPath, ct),
-            DetectedKind.ProfileDecrypted => await EncryptProfileAsync(inputPath, outputPath),
-            DetectedKind.ConfigFileDecrypted => await EncryptConfigAsync(inputPath, outputPath, originalPath!),
-            DetectedKind.Method22ZipDecrypted => await EncryptMethod22Async(inputPath, outputPath, originalPath!, ct),
+            DetectedKind.GameDbDecrypted => EncryptGameDb(inputPath, outputPath, originalPath),
+            DetectedKind.ProfileDecrypted => EncryptProfile(inputPath, outputPath, originalPath),
+            DetectedKind.ConfigFileDecrypted => EncryptConfig(inputPath, outputPath, originalPath),
+            DetectedKind.Method22ZipDecrypted => EncryptMethod22(inputPath, outputPath, originalPath),
             _ => CryptoResult.Fail("Unsupported file type."),
-        };
+        }, ct);
     }
 
-    private async Task<CryptoResult> EncryptGameDbAsync(string inputPath, string outputPath, CancellationToken ct)
+    private byte[] ChooseIv(string? originalPath, Fh6KeyGroup group)
     {
-        Report("Uploading edited SQLite for re-encryption...");
-        using var job = await _backend.EncryptGameDbAsync(inputPath, Path.GetFileName(inputPath));
-        var jobId = BackendClient.FindString(job.RootElement, "job_id", "id");
-        if (jobId is null) return CryptoResult.Fail("Backend did not return a job id.");
-
-        var status = await PollAsync(jobId, "reencrypted", ct);
-        if (!status.Ok) return CryptoResult.Fail(status.Message);
-
-        Report("Downloading re-encrypted GameDB...");
-        await _backend.DownloadAsync(jobId, "encrypted", outputPath, ct);
-        return CryptoResult.Ok(outputPath, $"GameDB re-encrypted to {Path.GetFileName(outputPath)}.");
-    }
-
-    private async Task<CryptoResult> EncryptProfileAsync(string inputPath, string outputPath)
-    {
-        Report("Re-encrypting profile (IVs derived server-side)...");
-        var encrypted = await _backend.ReencryptProfileWithIvsAsync(inputPath, Path.GetFileName(inputPath), "");
-        if (encrypted.Length <= 0x24 || (encrypted.Length - 0x24) % 0x210 != 0)
-            return CryptoResult.Fail("Backend returned invalid FH6 encrypted-profile framing.");
-
-        FileSafety.ReplaceWithBackup(outputPath, encrypted);
-        return CryptoResult.Ok(outputPath, $"Profile re-encrypted ({encrypted.Length:N0} bytes).");
-    }
-
-    private async Task<CryptoResult> EncryptConfigAsync(string inputPath, string outputPath, string originalPath)
-    {
-        Report("Re-encrypting config file...");
-        var encrypted = await _backend.ReencryptConfigFileAsync(inputPath, Path.GetFileName(inputPath), originalPath);
-        FileSafety.ReplaceWithBackup(outputPath, encrypted);
-        return CryptoResult.Ok(outputPath, $"Config re-encrypted to {Path.GetFileName(outputPath)} ({encrypted.Length:N0} bytes).");
-    }
-
-    private async Task<CryptoResult> EncryptMethod22Async(string inputPath, string outputPath, string originalPath, CancellationToken ct)
-    {
-        Report("Uploading edited archive for re-encryption...");
-        using var job = await _backend.ReencryptMethod22Async(inputPath, Path.GetFileName(inputPath), originalPath);
-        var jobId = BackendClient.FindString(job.RootElement, "job_id", "id");
-        if (jobId is null) return CryptoResult.Fail("Backend did not return a job id.");
-
-        var status = await PollAsync(jobId, "reencrypted", ct);
-        if (!status.Ok) return CryptoResult.Fail(status.Message);
-
-        Report("Downloading re-encrypted archive...");
-        await _backend.DownloadAsync(jobId, "method22-reencrypted", outputPath, ct);
-        return CryptoResult.Ok(outputPath, $"Method 22 archive re-encrypted to {Path.GetFileName(outputPath)}.");
-    }
-
-    private sealed record PollResult(bool Ok, string Message);
-
-    private async Task<PollResult> PollAsync(string jobId, string terminalStatus, CancellationToken ct)
-    {
-        var deadline = DateTime.UtcNow.AddMinutes(10);
-        int delayMs = 400;
-        string? last = null;
-
-        while (DateTime.UtcNow < deadline)
+        if (originalPath is not null)
         {
-            ct.ThrowIfCancellationRequested();
-            await Task.Delay(delayMs, ct);
-            delayMs = Math.Min(delayMs + 200, 2000);
-
-            using var doc = await _backend.GetJobAsync(jobId);
-            var root = doc.RootElement;
-            var status = BackendClient.FindString(root, "status", "state")?.ToLowerInvariant();
-
-            if (status != last && status is not null)
+            var iv = Fh6Container.ReadIv(originalPath, group);
+            if (iv is not null)
             {
-                Report($"Job {status}...");
-                last = status;
+                Report("Reusing the original file's IV.");
+                return iv;
             }
-
-            if (status == terminalStatus)
-                return new PollResult(true, "Done.");
-
-            if (status is "failed" or "error")
-                return new PollResult(false, BackendClient.FindError(root) ?? "Backend reported failure.");
+            Report($"The original is not an FH6 {Fh6Container.Describe(group)} file; using a fresh IV.");
         }
-        return new PollResult(false, "Timed out waiting for the backend job to finish.");
+        return Fh6Container.RandomIv();
     }
+
+    private CryptoResult EncryptGameDb(string inputPath, string outputPath, string? originalPath)
+    {
+        Report("Encrypting GameDB...");
+        var sqlite = File.ReadAllBytes(inputPath);
+        var encrypted = Fh6GameDb.Encrypt(sqlite, ChooseIv(originalPath, Fh6KeyGroup.GameDb));
+
+        if (!Fh6GameDb.Decrypt(encrypted).Plaintext.AsSpan().SequenceEqual(sqlite))
+            return SelfCheckFailed();
+
+        FileSafety.ReplaceWithBackup(outputPath, encrypted);
+        return CryptoResult.Ok(outputPath,
+            $"GameDB encrypted to {Path.GetFileName(outputPath)} ({encrypted.Length:N0} bytes, verified by decrypting it back).");
+    }
+
+    private CryptoResult EncryptProfile(string inputPath, string outputPath, string? originalPath)
+    {
+        Report("Encrypting profile...");
+        var plaintext = File.ReadAllBytes(inputPath);
+        if (!Fh6ProfilePlaintext.IsFh6Plaintext(plaintext))
+            return CryptoResult.Fail("The input is not an FH6 profile plaintext.");
+
+        var encrypted = Fh6Profile.Encrypt(plaintext, ChooseIv(originalPath, Fh6KeyGroup.Profile));
+        if (!Fh6Profile.Decrypt(encrypted).AsSpan().SequenceEqual(plaintext))
+            return SelfCheckFailed();
+
+        FileSafety.ReplaceWithBackup(outputPath, encrypted);
+        return CryptoResult.Ok(outputPath,
+            $"Profile encrypted to {Path.GetFileName(outputPath)} ({encrypted.Length:N0} bytes, verified by decrypting it back).");
+    }
+
+    private CryptoResult EncryptConfig(string inputPath, string outputPath, string? originalPath)
+    {
+        Report("Encrypting config file...");
+        var plaintext = File.ReadAllBytes(inputPath);
+        var encrypted = Fh6Container.Encrypt(plaintext, Fh6KeyGroup.General, ChooseIv(originalPath, Fh6KeyGroup.General));
+
+        if (!Fh6Container.Decrypt(encrypted, Fh6KeyGroup.General).Plaintext.AsSpan().SequenceEqual(plaintext))
+            return SelfCheckFailed();
+
+        FileSafety.ReplaceWithBackup(outputPath, encrypted);
+        return CryptoResult.Ok(outputPath,
+            $"Config encrypted to {Path.GetFileName(outputPath)} ({encrypted.Length:N0} bytes, verified by decrypting it back).");
+    }
+
+    private CryptoResult EncryptMethod22(string inputPath, string outputPath, string? originalPath)
+    {
+        Report(originalPath is null
+            ? "Encrypting every deflate entry (no original archive given, so fresh IVs)..."
+            : "Encrypting entries to match the original archive...");
+
+        Fh6M22Archive.Outcome outcome;
+        using (var edited = File.OpenRead(inputPath))
+        using (var original = originalPath is null ? null : File.OpenRead(originalPath))
+            outcome = Fh6M22Archive.Encrypt(edited, original);
+
+        if (outcome.Converted == 0)
+            return CryptoResult.Fail("This archive has no deflate entries to encrypt.");
+
+        Fh6M22Archive.Outcome check;
+        using (var written = new MemoryStream(outcome.Archive, writable: false))
+            check = Fh6M22Archive.Decrypt(written);
+        if (check.Failed != 0 || check.Converted != outcome.Converted)
+            return SelfCheckFailed();
+
+        FileSafety.ReplaceWithBackup(outputPath, outcome.Archive);
+        return CryptoResult.Ok(outputPath,
+            $"Method 22 archive encrypted to {Path.GetFileName(outputPath)}: {outcome.Converted:N0} entries, verified by decrypting them back.");
+    }
+
+    private static CryptoResult SelfCheckFailed() =>
+        CryptoResult.Fail("Self-check failed: the encrypted output did not decrypt back to the input. Nothing was written.");
 }

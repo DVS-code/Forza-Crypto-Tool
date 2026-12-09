@@ -45,33 +45,6 @@
 
             <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                 <StackPanel>
-                    <TextBlock Text="Service" Style="{StaticResource HeadingText}" />
-                    <TextBlock Style="{StaticResource SmallText}" Margin="0,6,0,0"
-                               Text="Crypto runs server-side; no keys are stored in this app." />
-
-                    <WrapPanel Margin="0,12,0,0">
-                        <StackPanel Margin="0,0,32,8">
-                            <TextBlock Text="ENDPOINT" Style="{StaticResource LabelText}" />
-                            <TextBlock x:Name="EndpointText" Style="{StaticResource MonoText}" Margin="0,3,0,0" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,32,8">
-                            <TextBlock Text="APP KEY" Style="{StaticResource LabelText}" />
-                            <TextBlock x:Name="ApiKeyText" Style="{StaticResource MonoText}" Margin="0,3,0,0" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="STATUS" Style="{StaticResource LabelText}" />
-                            <TextBlock x:Name="HealthText" Style="{StaticResource MonoText}" Margin="0,3,0,0"
-                                       Text="not checked" />
-                        </StackPanel>
-                    </WrapPanel>
-
-                    <Button Content="Test connection" Style="{StaticResource SecondaryButton}"
-                            HorizontalAlignment="Left" Margin="0,6,0,0" Click="OnTestConnectionClick" />
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource Card}" Margin="0,16,0,0">
-                <StackPanel>
                     <TextBlock Text="Logs" Style="{StaticResource HeadingText}" />
                     <TextBlock Style="{StaticResource SmallText}" Margin="0,6,0,0"
                                Text="Written automatically, with paths and keys removed." />

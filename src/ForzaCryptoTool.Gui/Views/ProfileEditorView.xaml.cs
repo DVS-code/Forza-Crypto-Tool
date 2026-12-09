@@ -27,7 +27,7 @@ public partial class ProfileEditorView : UserControl
         InitializeComponent();
         DataContext = this;
         _shell = shell;
-        _crypto = new CryptoService(App.Backend);
+        _crypto = new CryptoService();
         _crypto.Progress += message => _shell.SetStatus(message);
         DragEnter += (_, e) => e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
         Drop += OnDrop;

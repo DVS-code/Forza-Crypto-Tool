@@ -2,10 +2,6 @@ namespace ForzaCryptoTool;
 
 internal sealed class SaveSwapService
 {
-    private readonly BackendClient _backend;
-
-    public SaveSwapService(BackendClient backend) => _backend = backend;
-
     public event Action<string>? Progress;
     private void Report(string m) { Logger.Info(m); Progress?.Invoke(m); }
 
@@ -62,36 +58,29 @@ internal sealed class SaveSwapService
             }
             steps.Add(new Step("Target set", true, DescribeTargets(targets)));
 
-            string? sourceXuid = ExtractXuidFromFileName(donorPath);
-            if (sourceXuid is null)
+            Report("Decrypting the donor save...");
+            var donorPlain = Fh6Profile.Decrypt(await File.ReadAllBytesAsync(donorPath), out var donorInfo);
+            if (!Fh6ProfilePlaintext.IsFh6Plaintext(donorPlain))
             {
-                Report("Reading the donor's account id...");
-                try
-                {
-                    var donorPlain = await _backend.DecryptProfileWithIvsAsync(donorPath, Path.GetFileName(donorPath), "");
-                    var found = Fh6ProfilePlaintext.FindXuid(donorPlain);
-                    if (found is not null)
-                    {
-                        sourceXuid = found.Value.Xuid.ToString();
-                        Logger.Info($"Donor XUID detected from plaintext: {sourceXuid}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"Donor decrypt for XUID detection failed: {ex.Message}. Backend will auto-detect.");
-                }
+                steps.Add(new Step("Decrypt donor", false, "Not an FH6 profile plaintext."));
+                return SwapResult.Fail(steps, "The donor did not decrypt to an FH6 profile.");
             }
-            steps.Add(new Step("Donor XUID", true, sourceXuid ?? "not detected; backend will auto-detect"));
 
-            Report("Swapping the save on the backend...");
-            var reencrypted = await _backend.SwapProfileXuidWithIvsAsync(
-                donorPath, Path.GetFileName(donorPath), "", null, xuid.ToString(), sourceXuid);
+            int xuidOffset = Fh6ProfilePlaintext.CanonicalXuidOffset(donorPlain);
+            if (xuidOffset < 0)
+            {
+                steps.Add(new Step("Donor XUID", false, "Could not locate the identity field."));
+                return SwapResult.Fail(steps, "The donor's account id could not be located (unexpected layout).");
+            }
+            ulong donorXuid = BitConverter.ToUInt64(donorPlain, xuidOffset);
+            steps.Add(new Step("Donor XUID", true, $"{donorXuid} (0x{donorXuid:X16})"));
 
-            if (reencrypted.Length < 0x24)
-                return SwapResult.Fail(steps, "Backend returned a truncated save; nothing was changed.");
+            Report("Swapping the account id...");
+            var swapped = Fh6ProfilePlaintext.PatchXuid(donorPlain, donorXuid, xuid);
+            var reencrypted = Fh6Profile.Encrypt(swapped, donorInfo.Iv);
 
             Report("Verifying the swapped save...");
-            var verify = await VerifySwapOutputAsync(reencrypted, xuid);
+            var verify = VerifySwapOutput(reencrypted, xuid);
             steps.Add(new Step("Verify swap output", verify.Ok, verify.Detail));
             if (!verify.Ok) return SwapResult.Fail(steps, verify.Detail);
 
@@ -180,31 +169,24 @@ internal sealed class SaveSwapService
             steps, ticket.BackupPath);
     }
 
-    private async Task<(bool Ok, string Detail)> VerifySwapOutputAsync(byte[] reencrypted, ulong expectedXuid)
+    private static (bool Ok, string Detail) VerifySwapOutput(byte[] reencrypted, ulong expectedXuid)
     {
-        var temp = Path.Combine(Path.GetTempPath(), $"fct_verify_{Guid.NewGuid():N}");
-        try
-        {
-            await File.WriteAllBytesAsync(temp, reencrypted);
-            var plain = await _backend.DecryptProfileWithIvsAsync(temp, "C_ProfileData", "");
+        byte[] plain;
+        try { plain = Fh6Profile.Decrypt(reencrypted); }
+        catch (InvalidDataException ex) { return (false, $"Swap output did not decrypt: {ex.Message}"); }
 
-            if (!Fh6ProfilePlaintext.IsFh6Plaintext(plain))
-                return (false, "Swap output did not decrypt as a valid FH6 profile.");
+        if (!Fh6ProfilePlaintext.IsFh6Plaintext(plain))
+            return (false, "Swap output did not decrypt as a valid FH6 profile.");
 
-            int offset = Fh6ProfilePlaintext.CanonicalXuidOffset(plain);
-            if (offset < 0)
-                return (false, "Could not locate the identity field in the swapped save.");
+        int offset = Fh6ProfilePlaintext.CanonicalXuidOffset(plain);
+        if (offset < 0)
+            return (false, "Could not locate the identity field in the swapped save.");
 
-            ulong identity = BitConverter.ToUInt64(plain, offset);
-            if (identity != expectedXuid)
-                return (false, $"Swapped save identity is 0x{identity:X16}, expected 0x{expectedXuid:X16}.");
+        ulong identity = BitConverter.ToUInt64(plain, offset);
+        if (identity != expectedXuid)
+            return (false, $"Swapped save identity is 0x{identity:X16}, expected 0x{expectedXuid:X16}.");
 
-            return (true, $"{reencrypted.Length:N0} bytes; decrypts cleanly, identity = {expectedXuid}.");
-        }
-        finally
-        {
-            try { File.Delete(temp); } catch { }
-        }
+        return (true, $"{reencrypted.Length:N0} bytes; decrypts cleanly, identity = {expectedXuid}.");
     }
 
     public SwapResult RestoreOriginal(string activePath)
@@ -304,14 +286,6 @@ internal sealed class SaveSwapService
         return targets.Count == 1
             ? Path.GetFileName(targets[0].Path)
             : $"{existing} of {targets.Count} container files present.";
-    }
-
-    private static string? ExtractXuidFromFileName(string path)
-    {
-        var name = Path.GetFileName(path);
-        int i = 0;
-        while (i < name.Length && char.IsDigit(name[i])) i++;
-        return i >= 15 ? name[..i] : null;
     }
 
     private static void RestoreAll(IEnumerable<FileSafety.BackupTicket> tickets, List<Step> steps)

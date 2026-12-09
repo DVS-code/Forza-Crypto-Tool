@@ -27,7 +27,7 @@ public partial class DashboardView : UserControl
     {
         InitializeComponent();
         _shell = shell;
-        _crypto = new CryptoService(App.Backend);
+        _crypto = new CryptoService();
         _crypto.Progress += message => Dispatcher.Invoke(() => AppendLog(message, LogKind.Info));
 
         var games = new List<GameChoice> { new(null, "Forza Horizon 6") };
@@ -112,15 +112,13 @@ public partial class DashboardView : UserControl
 
         string? hint = null;
         if (_file.Legacy is { } legacy)
-            hint = $"{LegacyKeyStore.FullName(legacy.Context.Game)} file — decrypts on this machine, no backend needed.";
+            hint = $"{LegacyKeyStore.FullName(legacy.Context.Game)} file.";
         else if (SelectedLegacyTarget() is not null)
             hint = _originalIsLegacy
                 ? "Encrypts on this machine. The original's IV is reused, so an unedited file comes back identical."
-                : "Encrypts on this machine — no backend needed.";
+                : null;
         else if (!canDecrypt && !canEncrypt)
             hint = "Not a recognised Forza Horizon 6 format. For FH5 or older, pick the game above to encrypt it.";
-        else if (canEncrypt && CryptoService.NeedsOriginalToEncrypt(_file.Kind))
-            hint = "Re-encrypting this type needs the original encrypted file — you'll be asked for it.";
 
         ActionHint.Text = hint ?? string.Empty;
         ActionHint.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
@@ -239,20 +237,6 @@ public partial class DashboardView : UserControl
         }
 
         string? original = _originalForReencrypt;
-        if (CryptoService.NeedsOriginalToEncrypt(_file.Kind) && original is null)
-        {
-            var dialog = new OpenFileDialog
-            {
-                Title = $"Choose the ORIGINAL encrypted file this came from",
-                Filter = "Original encrypted file|*.ini;*.cfg;*.config;*.zip;*.slt|All files|*.*",
-            };
-            if (dialog.ShowDialog() != true)
-            {
-                AppendLog("Re-encrypt cancelled — the original encrypted file is required.", LogKind.Warning);
-                return;
-            }
-            original = dialog.FileName;
-        }
 
         var output = AskWhereToSave(CryptoService.DefaultOutputName(_file.Kind, _file.FileName));
         if (output is null) return;

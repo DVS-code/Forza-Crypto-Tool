@@ -10,8 +10,6 @@ public sealed class AssetVfsTests
 
     private sealed class NeverCalledDecryptor : IM22EntryDecryptor
     {
-        public bool HasIvsFor(string containerPath, M22EntryInfo entry) => false;
-
         public Task<byte[]> DecryptEntryAsync(
             string containerPath, M22EntryInfo entry, byte[] payload, CancellationToken ct)
             => throw new InvalidOperationException("The decryptor must not be called on this path.");
@@ -54,22 +52,21 @@ public sealed class AssetVfsTests
     }
 
     [SkippableFact]
-    public void Multi_chunk_entries_without_ivs_are_locked_and_explain_why()
+    public async Task Multi_chunk_entries_open_and_match_the_directory()
     {
         Skip.IfNot(InstallPresent, "Game install not present.");
         string? archive = FindArchive(e => e.Method == M22Archive.MethodM22
                                            && e.Decryptability == Decryptability.MultiChunk);
         Skip.If(archive is null, "No multi-chunk m22 archive found.");
 
-        var provider = new ArchiveVfsProvider(new ArchiveDirectoryCache(), new NeverCalledDecryptor());
-        var locked = provider.List(archive!).First(n => n.Decryptability == Decryptability.MultiChunk);
-
-        Assert.False(locked.CanOpen);
-        Assert.NotNull(locked.Blocker);
-        Assert.Contains("chunks", locked.Blocker);
+        var provider = new ArchiveVfsProvider(new ArchiveDirectoryCache(), new M22EntryDecryptor());
+        var node = provider.List(archive!).First(n => n.Decryptability == Decryptability.MultiChunk);
+        Assert.True(node.CanOpen);
+        Assert.Null(node.Blocker);
 
         var vfs = new AssetVfs([new FileSystemVfsProvider(), provider]);
-        Assert.ThrowsAsync<VfsEntryLockedException>(() => vfs.ReadAsync(locked.VfsPath)).Wait();
+        var content = await vfs.ReadAsync(node.VfsPath);
+        Assert.Equal((long)node.Size, (long)content.Bytes.Length);
     }
 
     [SkippableFact]
@@ -151,29 +148,6 @@ public sealed class AssetVfsTests
         var zips = nodes.Where(n => n.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.All(zips, z => Assert.Equal(VfsNodeKind.ArchiveRoot, z.Kind));
         Assert.Contains(nodes, n => n.Kind == VfsNodeKind.Directory);
-    }
-
-    [Fact]
-    public void Fingerprint_is_stable_and_needs_no_key()
-    {
-        var payload = new byte[M22Archive.EntryHeaderBytes + M22Archive.PageStrideBytes];
-        for (int i = 0; i < payload.Length; i++) payload[i] = (byte)(i * 7);
-
-        string a = IvTableStore.Fingerprint(payload);
-        string b = IvTableStore.Fingerprint(payload);
-        Assert.Equal(a, b);
-        Assert.Equal(64, a.Length);
-
-        payload[M22Archive.EntryHeaderBytes] ^= 0xFF;
-        Assert.NotEqual(a, IvTableStore.Fingerprint(payload));
-    }
-
-    [Fact]
-    public void Missing_iv_table_loads_as_empty_rather_than_failing()
-    {
-        var store = IvTableStore.Load(Path.Combine(Path.GetTempPath(), "definitely-not-here-" + Guid.NewGuid() + ".json"));
-        Assert.Equal(0, store.Count);
-        Assert.Null(store.LoadedFrom);
     }
 
     private static string? FindArchive(Func<M22EntryInfo, bool> predicate, bool allPlain = false)

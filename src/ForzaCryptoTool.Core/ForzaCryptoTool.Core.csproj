@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>ForzaCryptoTool</RootNamespace>
     <AssemblyName>ForzaCryptoTool.Core</AssemblyName>
-    <Version>3.3.5</Version>
+    <Version>4.0.0</Version>
 
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
@@ -16,12 +16,11 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.30" />
 
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
-
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="LegacyTfit.bin" LogicalName="ForzaCryptoTool.LegacyTfit.bin" />
+    <EmbeddedResource Include="Fh6Keys.bin" LogicalName="ForzaCryptoTool.Fh6Keys.bin" />
   </ItemGroup>
 
   <ItemGroup>

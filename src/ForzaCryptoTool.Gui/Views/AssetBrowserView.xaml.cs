@@ -30,13 +30,9 @@ public partial class AssetBrowserView : UserControl
         InitializeComponent();
         _shell = shell;
 
-        var ivTable = IvTableStore.Load();
-        var crypto = new CryptoService(App.Backend);
-        crypto.Progress += message => _shell.SetStatus(message);
-
-        _archives = new ArchiveVfsProvider(_cache, new M22EntryDecryptor(crypto, ivTable));
+        _archives = new ArchiveVfsProvider(_cache, new M22EntryDecryptor());
         _vfs = new AssetVfs([new FileSystemVfsProvider(), _archives]);
-        _editor = new AssetEditService(crypto);
+        _editor = new AssetEditService();
         _editor.Progress += message => _shell.SetStatus(message);
 
         HexHost.Content = _hex;

@@ -52,9 +52,7 @@ internal static class M22Archive
         long body = (long)compressedSize - EntryHeaderBytes;
         if (body <= 0) return 0;
         long full = Math.DivRem(body, PageStrideBytes, out long remainder);
-
-        if (remainder != 0 && remainder % 16 != 0) return 0;
-        return (int)(full + (remainder != 0 ? 1 : 0));
+        return remainder == 0 ? (int)full : 0;
     }
 
     public static Decryptability Classify(ushort method, uint compressedSize)
@@ -69,24 +67,12 @@ internal static class M22Archive
         };
     }
 
-    public static string? DescribeBlocker(M22EntryInfo entry, bool ivsAvailable)
+    public static string? DescribeBlocker(M22EntryInfo entry) => entry.Decryptability switch
     {
-        switch (entry.Decryptability)
-        {
-            case Decryptability.NotEncrypted:
-            case Decryptability.SingleChunk:
-                return null;
-            case Decryptability.MultiChunk when ivsAvailable:
-                return null;
-            case Decryptability.MultiChunk:
-                return $"{entry.ChunkCount} chunks. Only the first chunk's IV is stored in the file; "
-                     + "the rest are cipher-internal state that cannot be derived from the file's bytes. "
-                     + "This entry needs its IVs in the loaded IV table before it can be decrypted.";
-            default:
-                return $"Compression method {entry.Method} with an unrecognized payload size "
-                     + $"({entry.CompressedSize:N0} bytes). Shown as raw bytes only.";
-        }
-    }
+        Decryptability.NotEncrypted or Decryptability.SingleChunk or Decryptability.MultiChunk => null,
+        _ => $"Compression method {entry.Method} with an unrecognized payload size "
+             + $"({entry.CompressedSize:N0} bytes). Shown as raw bytes only.",
+    };
 
     public static IReadOnlyList<M22EntryInfo> ReadCentralDirectory(Stream zip)
     {

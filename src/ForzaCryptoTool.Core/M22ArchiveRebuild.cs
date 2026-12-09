@@ -26,6 +26,7 @@ internal static partial class M22ArchiveRebuild
             .ToArray();
 
         var newOffsets = new long[entries.Count];
+        var localPrefix = new long[entries.Count];
         long expectedNext = -1;
 
         foreach (var (entry, index) in order)
@@ -38,7 +39,7 @@ internal static partial class M22ArchiveRebuild
 
             newOffsets[index] = output.Position;
             replacements.TryGetValue(entry.Name, out var replacement);
-            expectedNext = CopyLocalRecord(source, output, entry, replacement);
+            expectedNext = CopyLocalRecord(source, output, entry, replacement, out localPrefix[index]);
         }
 
         long centralDirectoryStart = FindCentralDirectoryStart(source);
@@ -52,7 +53,7 @@ internal static partial class M22ArchiveRebuild
         for (int i = 0; i < entries.Count; i++)
         {
             replacements.TryGetValue(entries[i].Name, out var replacement);
-            CopyCentralRecord(source, output, entries[i], newOffsets[i], replacement);
+            CopyCentralRecord(source, output, entries[i], newOffsets[i], localPrefix[i], replacement);
         }
         long centralSize = output.Position - centralStart;
 
@@ -61,7 +62,7 @@ internal static partial class M22ArchiveRebuild
     }
 
     private static long CopyLocalRecord(
-        Stream source, Stream output, M22EntryInfo entry, EntryReplacement? replacement)
+        Stream source, Stream output, M22EntryInfo entry, EntryReplacement? replacement, out long prefixLength)
     {
         source.Position = entry.LocalHeaderOffset;
         var header = new byte[30];
@@ -75,6 +76,7 @@ internal static partial class M22ArchiveRebuild
         ReadExactly(source, nameAndExtra);
 
         long dataOffset = source.Position;
+        prefixLength = dataOffset - entry.LocalHeaderOffset;
 
         if (replacement is not null)
         {
@@ -101,7 +103,8 @@ internal static partial class M22ArchiveRebuild
     }
 
     private static void CopyCentralRecord(
-        Stream source, Stream output, M22EntryInfo entry, long newLocalOffset, EntryReplacement? replacement)
+        Stream source, Stream output, M22EntryInfo entry, long newLocalOffset, long localPrefix,
+        EntryReplacement? replacement)
     {
         long recordOffset = FindCentralRecord(source, entry);
         source.Position = recordOffset;
@@ -124,8 +127,30 @@ internal static partial class M22ArchiveRebuild
         }
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(42), checked((uint)newLocalOffset));
 
+        long oldDataOffset = entry.LocalHeaderOffset + localPrefix;
+        if (entry.AlignHint == oldDataOffset)
+            PatchForzaDataOffset(tail.AsSpan(nameLength, extraLength), checked((uint)(newLocalOffset + localPrefix)));
+
         output.Write(header);
         output.Write(tail);
+    }
+
+    private static void PatchForzaDataOffset(Span<byte> extra, uint newDataOffset)
+    {
+        int offset = 0;
+        while (offset + 4 <= extra.Length)
+        {
+            ushort id = BinaryPrimitives.ReadUInt16LittleEndian(extra[offset..]);
+            ushort size = BinaryPrimitives.ReadUInt16LittleEndian(extra[(offset + 2)..]);
+            int payload = offset + 4;
+            if (payload + size > extra.Length) return;
+            if (id == M22Archive.ForzaExtraHeaderId && size >= 4)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(extra[payload..], newDataOffset);
+                return;
+            }
+            offset = payload + size;
+        }
     }
 
     private static void WriteEndOfCentralDirectory(

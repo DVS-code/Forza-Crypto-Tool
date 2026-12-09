@@ -114,7 +114,7 @@ public sealed class AssetEditServiceTests
             }
 
             string destination = Path.Combine(work, "out.zip");
-            var service = new AssetEditService(new CryptoService(new BackendClient()));
+            var service = new AssetEditService();
             var outcome = await service.SaveArchiveEntryAsync(copy, target.Name, newContent, destination);
 
             Assert.True(outcome.Success, outcome.Message);
@@ -143,7 +143,7 @@ public sealed class AssetEditServiceTests
             string path = Path.Combine(work, "settings.ini");
             File.WriteAllBytes(path, "original\r\n"u8.ToArray());
 
-            var service = new AssetEditService(new CryptoService(new BackendClient()));
+            var service = new AssetEditService();
             byte[] updated = "changed\r\n"u8.ToArray();
             var outcome = service.SaveLooseFile(path, updated);
 

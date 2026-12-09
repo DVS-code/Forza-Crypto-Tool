@@ -10,17 +10,20 @@ full command line, and a separate native binary runs the command line on Linux.
 
 ---
 
-## What's new in v3.3.5
+## What's new in v4.0
 
-* **FH5 v1.688.109.0.** Saves, GameDB, loose files such as `PhysicsSettings.ini`, and Method 22 asset
-  ZIPs from the latest FH5 build now decrypt and re-encrypt, offline.
-* **FH5 save swap** now accepts v1.688.109.0 donor saves.
+* **No more server.** FH6 GameDB, profile saves, configs and Method 22 assets now decrypt and
+  re-encrypt on your machine. No internet connection is needed.
+* **Every Method 22 entry opens** in the Asset Browser, including multi-chunk entries that used to
+  show as locked.
+* **The original file is now optional** when re-encrypting configs and Method 22 archives.
+* **Save swap runs locally**, and the 2-accounts-per-24-hours limit is gone.
 
-v3.3.4 added FH5 save swap, based on [SaveSwapTool](https://github.com/DVS-code/SaveSwapTool).
-v3.3 added decrypt and re-encrypt for FH5 and older, based on
-[Doliman100's ForzaTech-crypto-tool](https://github.com/Doliman100/ForzaTech-crypto-tool).
+v3.3.5 added FH5 v1.688.109.0. v3.3.4 added FH5 save swap, based on
+[SaveSwapTool](https://github.com/DVS-code/SaveSwapTool). v3.3 added decrypt and re-encrypt for FH5
+and older, based on [Doliman100's ForzaTech-crypto-tool](https://github.com/Doliman100/ForzaTech-crypto-tool).
 
-See the [release notes](https://github.com/DVS-code/Forza-Crypto-Tool/releases/tag/V3.3.5) for the
+See the [release notes](https://github.com/DVS-code/Forza-Crypto-Tool/releases/tag/V4.0) for the
 full list of changes.
 
 ---
@@ -69,7 +72,6 @@ text, and the tool says so rather than pretending to decrypt them.
 * Works on Steam, cracked, Microsoft Store and **RUNE** builds
 * FH5 saves too, up to v1.688.109.0
 * Optional Xbox gamertag lookup labels discovered XUIDs for multi-account installs
-* Limited to **2 different accounts per 24 hours** — see [Terms of Service](#terms-of-service)
 
 ---
 
@@ -78,16 +80,15 @@ text, and the tool says so rather than pretending to decrypt them.
 ### Asset Browser
 
 Point it at the game install and browse it as a tree. Folders and archives expand on click; archive
-contents come from the ZIP central directory, so opening a multi-GB archive costs no decryption and
-no network call.
+contents come from the ZIP central directory, so opening a multi-GB archive costs no decryption.
 
 Each entry inside an archive carries a status:
 
 | Badge | Meaning |
 |---|---|
-| `plain` | Not encrypted (stored or deflate). Opens offline, no backend involved. |
-| `encrypted` | Method 22, decryptable — sent to the service one entry at a time when you open it. |
-| `locked` | Method 22 whose per-page IVs aren't available. Cannot be decrypted; the tooltip says why. |
+| `plain` | Not encrypted (stored or deflate). |
+| `encrypted` | Method 22 — decrypted on your machine when you open it, single- and multi-chunk alike. |
+| `locked` | Method 22 with a layout the tool doesn't recognise. Shown as raw bytes; the tooltip says why. |
 
 *Only openable* is ticked by default; untick it to see locked entries as raw bytes. Text files open
 in an editor, anything else in a hex view, so no file is a dead end.
@@ -141,8 +142,7 @@ XUID if an account cannot be resolved.
 Every replaced file is backed up with a timestamp next to it, and **Restore original** undoes a swap —
 even after restarting the tool. Close the game before swapping, or it will save over the new file.
 
-> **Swap limit:** you can swap saves onto **2 different accounts per 24 hours**. Trying a third account
-> locks you out of save swapping. Read the [Terms of Service](#terms-of-service) before you swap.
+Read the [Terms of Service](#terms-of-service) before you swap.
 
 **Video guide:** https://youtu.be/7-ChnwC4vTs?si=9shSeTkzTVWxoj0x
 
@@ -210,15 +210,14 @@ ForzaCryptoTool profile-sql C_ProfileData_decrypted.bin --sql "SELECT * FROM Dat
 | `-y, --yes` | Skip confirmation prompts |
 | `--gui` | Force the window open even with a command present |
 
-Exit codes: `0` ok · `1` failed · `2` bad usage · `3` file not found · `4` backend offline ·
-`5` unsupported type.
+Exit codes: `0` ok · `1` failed · `2` bad usage · `3` file not found · `5` unsupported type.
 
 Older-title files need neither flag to decrypt. To encrypt one, name the game with `--game` or pass
 `--original`.
 
 ### Linux
 
-`forzacrypto` is the same command line as a native Linux binary. All crypto runs server-side, so
+`forzacrypto` is the same command line as a native Linux binary. All crypto is plain .NET, so
 nothing platform-specific is involved. It finds saves inside Proton and Wine prefixes (Steam
 `compatdata`, Lutris, Heroic, bare `~/.wine`).
 
@@ -236,7 +235,7 @@ WPF has no Linux runtime.
 ## Requirements
 
 * Windows 10 or later for the app; any modern x64 Linux for the CLI
-* An internet connection for FH6 — that decryption runs server-side. FH5 and older work offline.
+* No internet connection needed — everything runs on your machine
 * Nothing to install; both binaries are self-contained
 
 ---
@@ -265,18 +264,19 @@ heuristics from the reference editor were not carried into the new parser.
 
 ## Verified before release
 
-Every supported file type was tested end-to-end against the live service on real game files:
+Every supported file type was tested end-to-end on real game files:
 
 | Type | Result |
 |---|---|
-| GameDB (`gamedbRC.slt`, 14.5 MB) | 205 tables, 638 cars, `integrity_check = ok` |
-| Profile save (`C_ProfileData`) | 3,087,088 bytes, valid plaintext |
+| GameDB (`gamedbRC.slt`, 15.8 MB) | 207 tables, 705 cars, `integrity_check = ok`; re-encrypts byte for byte |
+| Profile save (`C_ProfileData`) | Every page MAC verifies; matches a plaintext captured from the running game |
 | Current FH6 editor fixture | 2,700,762 bytes; 714 typed nodes; 5,405 BXML nodes; 111 binary records; SQLite `ok`; byte-identical no-edit round trip |
-| Method 22 (`Camera.zip`) | 244 entries, all valid, clean XML |
-| Config (`PhysicsSettings.ini`) | 66,508 bytes of readable config |
+| Method 22 (**all 1,118 archives** in the install) | 30,189 encrypted entries decrypt with matching CRCs and re-encrypt byte for byte |
+| Config (`PhysicsSettings.ini`) | 66,508 bytes of readable config; re-encrypts byte for byte |
+| Save swap | Only the account XUID changes; the swapped save decrypts and verifies |
 
 The config **round-trip** was also verified: decrypt → edit → re-encrypt → decrypt returns the edited
-file byte-for-byte.
+file byte-for-byte, and only the edited page changes in the encrypted file.
 
 ### FH5 and older
 
@@ -330,22 +330,20 @@ dotnet publish src/ForzaCryptoTool.Cli -c Release -r linux-x64 \
 
 ## How it works
 
-FH6 decryption runs **server-side**. This client holds no FH6 keys — it identifies files, uploads
-them, polls the job, and writes the result. That is deliberate: the keys stay off end-user machines.
+Everything runs on your machine; there is no server.
 
-FH5 and older are handled locally instead, using the keys from Doliman100's ForzaTech-crypto-tool.
+**FH6.** Every encrypted FH6 file — GameDB, profile saves, configs, Method 22 asset entries, SFS —
+shares one paged container: a 0x24-byte header (IV, padding length, CMAC), then pages of AES-256-CBC
+ciphertext, each followed by a MAC. Every page IV is derived from the header IV with HKDF-SHA256, so
+any file decrypts and re-encrypts with no captured state. Re-encrypting with the original file's IV
+reproduces it byte for byte, which is checked across every Method 22 archive in the game install.
 
-Configuration resolves in this order, for both the endpoint and the app key:
+**FH5 and older** use the keys from Doliman100's ForzaTech-crypto-tool.
 
-1. environment variable (`FCT_BACKEND_URL`, `FCT_API_KEY`)
-2. protected file in the user config directory
-3. obfuscated compiled-in default
+Every write is verified by decrypting it back before anything is replaced, and the file being
+replaced is backed up first.
 
-The protected file uses DPAPI on Windows, and AES-GCM with a key derived from per-user/per-machine
-material elsewhere. The non-Windows path stops casual disclosure — a synced dotfile, a backup tarball —
-not someone already running code as your user.
-
-Logs are written automatically with paths, URLs and keys redacted, so they are safe to share when
+Logs are written automatically with paths and keys redacted, so they are safe to share when
 asking for help. Find them under **Settings → Logs**.
 
 ---
@@ -366,28 +364,10 @@ asking for help. Find them under **Settings → Logs**.
 
 By using ForzaCryptoTool's save swap, you agree to the following.
 
-**Swap limit**
-
-* You can swap saves onto **2 different accounts in any 24-hour period**.
-* Swapping onto one of those same 2 accounts again (for example, to retry a swap) does not count
-  against the limit.
-* Trying to swap onto a **third** account within 24 hours **locks you out** of save swapping. The
-  lockout does not expire on its own.
-* The limit applies per internet connection, not per person or per copy of the tool.
-
 **No commercial use**
 
 * Using this tool to make a profit is **not permitted**. That includes selling swapped saves, selling
   "modded" or "maxed" saves, or charging other people to swap saves for them.
-* If you swap saves for other people, it counts against **your** limit like any other swap. You get
-  the same 2 accounts per 24 hours as everyone else.
-
-**Lockouts**
-
-* If you are locked out, the tool shows a message with your lockout ID. DM **DVS** on
-  [Discord](https://discord.gg/fh6) with that ID to ask for it to be reset.
-* Swapping for other people is **not a valid reason** to have your lockout ID reset. Lockouts caused
-  by swapping for other people, or by selling swaps or saves, will not be lifted.
 
 ---
 

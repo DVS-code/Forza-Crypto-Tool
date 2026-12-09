@@ -29,17 +29,16 @@ public sealed class M22ArchiveTests
     [InlineData(0u, 0)]
     [InlineData(0x24u, 0)]
     [InlineData(0x24u + 0x210u, 1)]
-    [InlineData(0x24u + 0x200u, 1)]
     [InlineData(0x24u + 0x210u * 2, 2)]
-    [InlineData(0x24u + 0x210u * 41 + 0x200u, 42)]
+    [InlineData(0x24u + 0x210u * 42, 42)]
     public void ChunkCount_matches_the_page_layout(uint compressedSize, int expected)
         => Assert.Equal(expected, M22Archive.ChunkCount(compressedSize));
 
-    [Fact]
-    public void ChunkCount_rejects_sizes_that_are_not_whole_aes_blocks()
-    {
-        Assert.Equal(0, M22Archive.ChunkCount(0x24u + 0x210u + 5));
-    }
+    [Theory]
+    [InlineData(0x24u + 0x200u)]
+    [InlineData(0x24u + 0x210u + 5)]
+    public void ChunkCount_rejects_partial_pages(uint compressedSize)
+        => Assert.Equal(0, M22Archive.ChunkCount(compressedSize));
 
     [Fact]
     public void Classify_treats_store_and_deflate_as_plaintext()
@@ -58,17 +57,16 @@ public sealed class M22ArchiveTests
     }
 
     [Fact]
-    public void Single_chunk_entries_report_no_blocker_and_multi_chunk_explain_themselves()
+    public void Every_method_22_entry_opens_and_only_unknown_framing_is_blocked()
     {
         var single = new M22EntryInfo("a.xml", 22, 0x24 + 0x210, 100, 0, 0, 1, Decryptability.SingleChunk, null);
-        Assert.Null(M22Archive.DescribeBlocker(single, ivsAvailable: false));
+        Assert.Null(M22Archive.DescribeBlocker(single));
 
         var multi = new M22EntryInfo("b.xml", 22, 0x24 + 0x210 * 4, 100, 0, 0, 4, Decryptability.MultiChunk, null);
-        Assert.Null(M22Archive.DescribeBlocker(multi, ivsAvailable: true));
+        Assert.Null(M22Archive.DescribeBlocker(multi));
 
-        string? blocked = M22Archive.DescribeBlocker(multi, ivsAvailable: false);
-        Assert.NotNull(blocked);
-        Assert.Contains("4 chunks", blocked);
+        var odd = new M22EntryInfo("c.xml", 22, 0x24 + 0x200, 100, 0, 0, 0, Decryptability.Unknown, null);
+        Assert.NotNull(M22Archive.DescribeBlocker(odd));
     }
 
     [SkippableFact]

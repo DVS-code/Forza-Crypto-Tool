@@ -3,10 +3,8 @@ using System.Text;
 
 namespace ForzaCryptoTool;
 
-internal sealed class AssetEditService(CryptoService crypto)
+internal sealed class AssetEditService
 {
-    private readonly CryptoService _crypto = crypto;
-
     public event Action<string>? Progress;
 
     private void Report(string message)
@@ -54,97 +52,73 @@ internal sealed class AssetEditService(CryptoService crypto)
         }
     }
 
-    public async Task<SaveOutcome> SaveArchiveEntryAsync(
+    public Task<SaveOutcome> SaveArchiveEntryAsync(
         string containerPath,
         string entryName,
         byte[] newContent,
         string destinationPath,
-        CancellationToken ct = default)
+        CancellationToken ct = default) => Task.Run(() =>
     {
         try
         {
             IReadOnlyList<M22EntryInfo> entries;
+            byte[] originalPayload;
             using (var probe = File.OpenRead(containerPath))
+            {
                 entries = M22Archive.ReadCentralDirectory(probe);
-
-            var entry = entries.FirstOrDefault(e => e.Name == entryName)
-                ?? throw new FileNotFoundException($"'{entryName}' is not in this archive.");
-
-            bool encrypted = entry.Method == M22Archive.MethodM22;
-
-            Report(encrypted
-                ? "Rebuilding archive with the edited entry…"
-                : "Rebuilding archive…");
-
-            byte[] rebuilt = RebuildWithEntry(containerPath, entry, newContent);
-
-            if (!encrypted)
-            {
-                if (!VerifyEntry(rebuilt, entryName, newContent, out string problem))
-                    return SaveOutcome.Fail($"The rebuilt archive did not verify: {problem}");
-
-                FileSafety.ReplaceWithBackup(destinationPath, rebuilt);
-                return SaveOutcome.Ok(destinationPath,
-                    $"Saved {Path.GetFileName(destinationPath)} ({rebuilt.Length:N0} bytes).");
+                var found = entries.FirstOrDefault(e => e.Name == entryName)
+                    ?? throw new FileNotFoundException($"'{entryName}' is not in this archive.");
+                originalPayload = found.IsEncrypted ? M22Archive.ReadEntryBytes(probe, found) : [];
             }
+            var entry = entries.First(e => e.Name == entryName);
+            ct.ThrowIfCancellationRequested();
 
-            string workDir = Path.Combine(Path.GetTempPath(), BuildConfig.AppName,
-                "edit-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(workDir);
-            try
-            {
-                string editedPath = Path.Combine(workDir,
-                    Path.GetFileNameWithoutExtension(containerPath) + "_edited.zip");
-                await File.WriteAllBytesAsync(editedPath, rebuilt, ct);
+            Report(entry.IsEncrypted ? "Encrypting the edited entry and rebuilding the archive…" : "Rebuilding archive…");
 
-                Report("Re-encrypting through the backend…");
-                var result = await _crypto.EncryptAsync(editedPath, destinationPath, containerPath, ct);
-                if (!result.Success) return SaveOutcome.Fail(result.Message);
+            byte[] deflated = Fh6M22Entry.Deflate(newContent);
+            var replacement = entry.IsEncrypted
+                ? new M22ArchiveRebuild.EntryReplacement(
+                    Fh6M22Entry.EncryptDeflate(deflated, originalPayload[..16]),
+                    M22Archive.MethodM22, (uint)newContent.Length, ZipCrc32.Compute(newContent))
+                : new M22ArchiveRebuild.EntryReplacement(
+                    deflated, M22Archive.MethodDeflate, (uint)newContent.Length, ZipCrc32.Compute(newContent));
 
-                if (!VerifyArchiveReadable(destinationPath, entries.Count, out string problem))
-                    return SaveOutcome.Fail($"The re-encrypted archive did not verify: {problem}");
+            byte[] rebuilt;
+            using (var source = File.OpenRead(containerPath))
+                rebuilt = M22ArchiveRebuild.Rebuild(source,
+                    new Dictionary<string, M22ArchiveRebuild.EntryReplacement> { [entry.Name] = replacement });
 
-                return SaveOutcome.Ok(destinationPath, result.Message);
-            }
-            finally
-            {
-                TryDeleteDirectory(workDir);
-            }
+            if (!VerifyEntry(rebuilt, entryName, newContent, entries.Count, out string problem))
+                return SaveOutcome.Fail($"The rebuilt archive did not verify: {problem}");
+
+            FileSafety.ReplaceWithBackup(destinationPath, rebuilt);
+            return SaveOutcome.Ok(destinationPath,
+                $"Saved {Path.GetFileName(destinationPath)} ({rebuilt.Length:N0} bytes, verified by reading the entry back).");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.Exception($"Saving '{entryName}' into '{containerPath}' failed", ex);
             return SaveOutcome.Fail(ex.Message);
         }
-    }
+    }, ct);
 
-    private static byte[] RebuildWithEntry(string containerPath, M22EntryInfo entry, byte[] content)
-    {
-        byte[] deflated = Deflate(content);
-        var replacement = new M22ArchiveRebuild.EntryReplacement(
-            RawBytes: deflated,
-            Method: M22Archive.MethodDeflate,
-            UncompressedSize: (uint)content.Length,
-            Crc32: Crc32(content));
-
-        using var source = File.OpenRead(containerPath);
-        return M22ArchiveRebuild.Rebuild(source,
-            new Dictionary<string, M22ArchiveRebuild.EntryReplacement> { [entry.Name] = replacement });
-    }
-
-    private static bool VerifyEntry(byte[] archiveBytes, string entryName, byte[] expected, out string problem)
+    private static bool VerifyEntry(byte[] archiveBytes, string entryName, byte[] expected, int expectedEntries, out string problem)
     {
         try
         {
-            using var archive = new ZipArchive(new MemoryStream(archiveBytes), ZipArchiveMode.Read);
-            var entry = archive.GetEntry(entryName);
+            using var stream = new MemoryStream(archiveBytes, writable: false);
+            var entries = M22Archive.ReadCentralDirectory(stream);
+            if (entries.Count != expectedEntries)
+            {
+                problem = $"expected {expectedEntries} entries, found {entries.Count}.";
+                return false;
+            }
+            var entry = entries.FirstOrDefault(e => e.Name == entryName);
             if (entry is null) { problem = $"'{entryName}' is missing from the rebuilt archive."; return false; }
 
-            using var stream = entry.Open();
-            using var buffer = new MemoryStream();
-            stream.CopyTo(buffer);
-
-            if (!buffer.ToArray().AsSpan().SequenceEqual(expected))
+            var raw = M22Archive.ReadEntryBytes(stream, entry);
+            byte[] content = entry.IsEncrypted ? Fh6M22Entry.Decrypt(raw) : Fh6M22Entry.Inflate(raw);
+            if (!content.AsSpan().SequenceEqual(expected) || ZipCrc32.Compute(content) != entry.Crc32)
             {
                 problem = "the entry's contents do not match what was saved.";
                 return false;
@@ -157,63 +131,6 @@ internal sealed class AssetEditService(CryptoService crypto)
             problem = ex.Message;
             return false;
         }
-    }
-
-    private static bool VerifyArchiveReadable(string path, int expectedEntries, out string problem)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            var entries = M22Archive.ReadCentralDirectory(stream);
-            if (entries.Count != expectedEntries)
-            {
-                problem = $"expected {expectedEntries} entries, found {entries.Count}.";
-                return false;
-            }
-            problem = string.Empty;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            problem = ex.Message;
-            return false;
-        }
-    }
-
-    private static byte[] Deflate(byte[] data)
-    {
-        using var output = new MemoryStream();
-        using (var deflate = new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true))
-            deflate.Write(data, 0, data.Length);
-        return output.ToArray();
-    }
-
-    private static uint Crc32(ReadOnlySpan<byte> data)
-    {
-        Span<uint> table = stackalloc uint[256];
-        for (uint i = 0; i < 256; i++)
-        {
-            uint c = i;
-            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[(int)i] = c;
-        }
-        uint crc = 0xFFFFFFFFu;
-        foreach (byte b in data) crc = table[(int)((crc ^ b) & 0xFF)] ^ (crc >> 8);
-        return crc ^ 0xFFFFFFFFu;
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            string safeRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), BuildConfig.AppName))
-                              + Path.DirectorySeparatorChar;
-            string candidate = Path.GetFullPath(path);
-            if (candidate.StartsWith(safeRoot, StringComparison.OrdinalIgnoreCase) && Directory.Exists(candidate))
-                Directory.Delete(candidate, recursive: true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     public static byte[] EncodeTextLike(byte[] original, string editedText)

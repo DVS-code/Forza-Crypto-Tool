@@ -6,7 +6,7 @@ internal static class ExitCodes
     public const int Failure = 1;
     public const int BadUsage = 2;
     public const int FileNotFound = 3;
-    public const int BackendOffline = 4;
+
     public const int Unsupported = 5;
 }
 

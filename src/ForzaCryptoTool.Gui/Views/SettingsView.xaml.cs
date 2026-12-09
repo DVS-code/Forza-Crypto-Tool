@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace ForzaCryptoTool;
 
@@ -19,8 +18,6 @@ public partial class SettingsView : UserControl
         OutputBox.Text = s.ResolveOutputFolder();
         UpdateCheck.IsChecked = s.CheckForUpdates;
 
-        EndpointText.Text = App.Backend.MaskedEndpoint;
-        ApiKeyText.Text = SecureConfig.MaskApiKey();
         LogPathText.Text = Logger.LogDirectory;
 
         OutputBox.LostFocus += (_, _) => SaveOutputFolder();
@@ -58,34 +55,6 @@ public partial class SettingsView : UserControl
 
         OutputBox.Text = dialog.FolderName;
         SaveOutputFolder();
-    }
-
-    private async void OnTestConnectionClick(object sender, RoutedEventArgs e)
-    {
-        HealthText.Text = "checking…";
-        HealthText.Foreground = (Brush)FindResource("TextSecondary");
-        _shell.SetBusy(true, "Testing the connection…");
-
-        try
-        {
-            var (ok, ms) = await App.Backend.CheckHealthAsync();
-            HealthText.Text = ok ? $"online · {ms} ms" : "offline";
-            HealthText.Foreground = (Brush)FindResource(ok ? "Success" : "Danger");
-            _shell.SetStatus(ok ? "Service is reachable." : "Service is not reachable.");
-            EndpointText.Text = App.Backend.MaskedEndpoint;
-            await _shell.CheckBackendAsync();
-        }
-        catch (Exception ex)
-        {
-            Logger.Exception("Health check failed", ex);
-            HealthText.Text = "offline";
-            HealthText.Foreground = (Brush)FindResource("Danger");
-            _shell.SetStatus("Service is not reachable.");
-        }
-        finally
-        {
-            _shell.SetBusy(false);
-        }
     }
 
     private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e) =>

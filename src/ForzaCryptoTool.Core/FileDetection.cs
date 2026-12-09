@@ -106,6 +106,20 @@ internal static class FileDetection
                 Legacy = legacy,
             };
         }
+
+        var fh6Group = !isZip && read >= Fh6Container.HeaderBytes
+            ? Fh6Container.Identify(header.AsSpan(0, Fh6Container.HeaderBytes), info.Length)
+            : null;
+        DetectedKind? fh6Kind = fh6Group switch
+        {
+            Fh6KeyGroup.GameDb => DetectedKind.GameDbEncrypted,
+            Fh6KeyGroup.Profile => DetectedKind.ProfileData,
+            Fh6KeyGroup.General => DetectedKind.ConfigFileEncrypted,
+            _ => null,
+        };
+        if (fh6Kind is { } certain)
+            return new DetectionResult(path, info.Name, certain, info.Length, info.LastWriteTime, true, true);
+
         var (hasM22, validZip) = isZip ? ScanZip(path) : (false, false);
 
         bool method22Zip = hasM22;

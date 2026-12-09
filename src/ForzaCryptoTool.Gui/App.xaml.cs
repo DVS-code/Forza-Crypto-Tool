@@ -8,7 +8,6 @@ public partial class App : Application
     internal string? InitialFile { get; init; }
 
     internal static AppSettings Settings { get; private set; } = new();
-    internal static BackendClient Backend { get; private set; } = null!;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -18,7 +17,6 @@ public partial class App : Application
         Logger.Info($"Forza Crypto Tool {BuildConfig.VersionLabel} starting.");
 
         Settings = AppSettings.Load();
-        Backend = new BackendClient();
 
         DispatcherUnhandledException += OnUnhandledException;
 
@@ -42,7 +40,6 @@ public partial class App : Application
         try
         {
             Settings.Save();
-            Backend?.Dispose();
             Logger.Info("Shutting down.");
         }
         catch {  }

@@ -103,7 +103,7 @@ public sealed class Fh5SaveSwapTests
     }
 
     [Fact]
-    public async Task Service_swaps_backs_up_and_restores_without_a_backend()
+    public async Task Service_swaps_backs_up_and_restores()
     {
         string folder = Path.Combine(Path.GetTempPath(), "fct-fh5-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
@@ -115,8 +115,7 @@ public sealed class Fh5SaveSwapTests
             var original = Encrypt(BuildPlaintext(TargetXuid, filler: 500));
             await File.WriteAllBytesAsync(activePath, original);
 
-            using var backend = new BackendClient();
-            var service = new SaveSwapService(backend);
+            var service = new SaveSwapService();
 
             var result = await service.SwapAsync(donorPath, activePath, TargetXuid.ToString());
             Assert.True(result.Success, result.Message);

@@ -306,7 +306,7 @@ public sealed class LegacyCryptoTests
     }
 
     [Fact]
-    public async Task Service_decrypts_and_encrypts_without_a_backend()
+    public async Task Service_decrypts_and_encrypts_legacy_files()
     {
         string folder = Path.Combine(Path.GetTempPath(), "fct-legacy-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
@@ -318,8 +318,7 @@ public sealed class LegacyCryptoTests
             string backPath = Path.Combine(folder, "back.ini");
             await File.WriteAllBytesAsync(plainPath, plain);
 
-            using var backend = new BackendClient();
-            var service = new CryptoService(backend);
+            var service = new CryptoService();
 
             var encrypted = await service.EncryptAsync(plainPath, encryptedPath,
                 legacy: new CryptoService.LegacyTarget(LegacyGame.FH4));
@@ -329,7 +328,6 @@ public sealed class LegacyCryptoTests
             Assert.Equal(DetectedKind.LegacyEncrypted, detection.Kind);
             Assert.Equal(LegacyGame.FH4, detection.Legacy!.Context.Game);
             Assert.Equal(LegacyKeyType.File, detection.Legacy.Context.KeyType);
-            Assert.True(CryptoService.RunsLocally(detection));
             Assert.True(CryptoService.CanDecrypt(detection.Kind));
 
             var decrypted = await service.DecryptAsync(encryptedPath, backPath);

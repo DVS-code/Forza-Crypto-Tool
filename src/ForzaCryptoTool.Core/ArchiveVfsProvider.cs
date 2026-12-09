@@ -28,9 +28,7 @@ internal sealed class ArchiveVfsProvider(
         var nodes = new List<VfsNode>(entries.Count);
         foreach (var entry in entries)
         {
-            bool ivsAvailable = entry.Decryptability == Decryptability.MultiChunk
-                                && _decryptor.HasIvsFor(container, entry);
-            string? blocker = M22Archive.DescribeBlocker(entry, ivsAvailable);
+            string? blocker = M22Archive.DescribeBlocker(entry);
 
             nodes.Add(new VfsNode(
                 VfsPath: AssetVfs.Combine(container, entry.Name),
@@ -51,10 +49,7 @@ internal sealed class ArchiveVfsProvider(
         try { entries = _cache.Get(containerPath); }
         catch (InvalidDataException) { return new ArchiveSummary(0, 0, 0); }
 
-        int openable = entries.Count(e =>
-            M22Archive.DescribeBlocker(
-                e,
-                e.Decryptability == Decryptability.MultiChunk && _decryptor.HasIvsFor(containerPath, e)) is null);
+        int openable = entries.Count(e => M22Archive.DescribeBlocker(e) is null);
         return new ArchiveSummary(entries.Count, openable, entries.Count - openable);
     }
 
@@ -77,11 +72,6 @@ internal sealed class ArchiveVfsProvider(
             case Decryptability.SingleChunk:
             case Decryptability.MultiChunk:
             {
-                bool ivsAvailable = entry.Decryptability == Decryptability.SingleChunk
-                                    || _decryptor.HasIvsFor(container, entry);
-                string? blocker = M22Archive.DescribeBlocker(entry, ivsAvailable);
-                if (blocker is not null) throw new VfsEntryLockedException(blocker);
-
                 byte[] payload;
                 using (var stream = File.OpenRead(container))
                     payload = M22Archive.ReadEntryBytes(stream, entry);
@@ -89,12 +79,12 @@ internal sealed class ArchiveVfsProvider(
                 byte[] plaintext = await _decryptor.DecryptEntryAsync(container, entry, payload, ct);
                 return new VfsContent(plaintext,
                     $"Method 22, {entry.ChunkCount} chunk{(entry.ChunkCount == 1 ? "" : "s")} — "
-                    + $"decrypted on demand ({payload.Length:N0} bytes sent).");
+                    + $"decrypted on this machine ({payload.Length:N0} bytes).");
             }
 
             default:
                 throw new VfsEntryLockedException(
-                    M22Archive.DescribeBlocker(entry, false) ?? "This entry cannot be opened.");
+                    M22Archive.DescribeBlocker(entry) ?? "This entry cannot be opened.");
         }
     }
 
@@ -112,7 +102,5 @@ internal sealed class ArchiveVfsProvider(
 
 internal interface IM22EntryDecryptor
 {
-    bool HasIvsFor(string containerPath, M22EntryInfo entry);
-
     Task<byte[]> DecryptEntryAsync(string containerPath, M22EntryInfo entry, byte[] payload, CancellationToken ct);
 }

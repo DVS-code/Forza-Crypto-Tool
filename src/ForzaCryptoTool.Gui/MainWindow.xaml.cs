@@ -25,7 +25,7 @@ public partial class MainWindow : Window
         AddNav("Asset Browser", "Browse and view files inside the game install", () => assetBrowser);
         AddNav("Profile Editor", "Edit encrypted or decrypted FH6 ProfileData", () => profileEditor);
         AddNav("Save Swap", "Transfer a save onto your account", () => new SaveSwapView(this));
-        AddNav("Settings", "Backend, output folder, logs", () => new SettingsView(this));
+        AddNav("Settings", "Output folder, updates, logs", () => new SettingsView(this));
         AddNav("About", "Version, credits, links", () => new AboutView(this));
 
         var startView = Environment.GetEnvironmentVariable("FCT_START_VIEW");
@@ -51,7 +51,6 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await CheckBackendAsync();
             if (App.Settings.CheckForUpdates)
                 await CheckForUpdatesAsync(interactive: false);
         };
@@ -106,23 +105,6 @@ public partial class MainWindow : Window
         });
     }
 
-    internal async Task CheckBackendAsync()
-    {
-        SetBackendPill("Connecting…", (Brush)FindResource("TextDisabled"));
-        try
-        {
-            var (ok, ms) = await App.Backend.CheckHealthAsync();
-            if (ok)
-                SetBackendPill($"Connected · {ms} ms", (Brush)FindResource("Success"));
-            else
-                SetBackendPill("Backend offline", (Brush)FindResource("Danger"));
-        }
-        catch
-        {
-            SetBackendPill("Backend offline", (Brush)FindResource("Danger"));
-        }
-    }
-
     internal async Task CheckForUpdatesAsync(bool interactive)
     {
         if (interactive) SetBusy(true, "Checking for updates...");
@@ -164,15 +146,6 @@ public partial class MainWindow : Window
         {
             if (interactive) SetBusy(false);
         }
-    }
-
-    private void SetBackendPill(string text, Brush colour)
-    {
-        Dispatcher.Invoke(() =>
-        {
-            BackendText.Text = text;
-            BackendDot.Fill = colour;
-        });
     }
 
     private void RestoreWindowPlacement()
